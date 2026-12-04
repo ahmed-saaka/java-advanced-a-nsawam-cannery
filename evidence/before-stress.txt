@@ -1,0 +1,82 @@
+NSAWAM CANNERY – BEFORE-FIX STRESS TEST EVIDENCE
+
+1. Test identification
+Purpose:
+To establish the behaviour of the original batch-processing
+implementation under concurrent execution before any fixes.
+
+Test command:
+java -cp target/classes BatchTally stress 200 16
+
+Test configuration:
+- Stress iterations: 200
+- Concurrent threads: 16
+- Implementation: Original, unfixed implementation
+- Expected grand shippable total: 822257
+- Expected held cases: 73815
+- Expected held-run notes: 740
+
+
+2. Actual test output
+run 0: grand 633766 (expected 822257), held cases 59651 (expected 73815), held-run notes 547 (expected 740), a worker thread crashed
+run 1: grand 758301 (expected 822257), held cases 69989 (expected 73815), held-run notes 578 (expected 740), a worker thread crashed
+run 2: grand 185892 (expected 822257), held cases 17307 (expected 73815), held-run notes 24 (expected 740), a worker thread crashed
+run 3: grand 668182 (expected 822257), held cases 73815 (expected 73815), held-run notes 627 (expected 740)
+run 4: grand 795297 (expected 822257), held cases 73692 (expected 73815), held-run notes 599 (expected 740)
+run 5: grand 797749 (expected 822257), held cases 73815 (expected 73815), held-run notes 562 (expected 740)
+run 6: grand 717592 (expected 822257), held cases 66036 (expected 73815), held-run notes 552 (expected 740), a worker thread crashed
+run 7: grand 795996 (expected 822257), held cases 73815 (expected 73815), held-run notes 519 (expected 740)
+run 8: grand 798998 (expected 822257), held cases 73815 (expected 73815), held-run notes 649 (expected 740)
+run 9: grand 789132 (expected 822257), held cases 73815 (expected 73815), held-run notes 618 (expected 740)
+--- 200 runs on 16 threads: 200 wrong, 41 with a crashed worker, 0 correct
+--- log readers opened: 30000, closed: 0
+
+3. Test summary
+SUMMARY OF BEFORE-FIX RESULTS
+
+- Total stress-test runs: 200
+- Incorrect runs: 200
+- Runs with at least one worker crash: 41
+- Correct runs: 0
+- Log readers opened: 30000
+- Log readers recorded as closed: 0
+
+The original implementation failed every stress-test iteration.
+The results also showed inconsistent production totals and
+held-run warning counts across executions.
+
+4. Initial observations
+INITIAL OBSERVATIONS
+
+1. The grand shippable total was incorrect in every run.
+2. Held-case totals were sometimes lower than the expected value.
+3. Held-run warning counts were consistently below the expected
+   count of 740 in the displayed runs.
+4. Worker crashes occurred during 41 of the 200 iterations.
+5. The reader instrumentation recorded 30000 readers opened
+   and zero readers closed.
+
+These observations indicate that the original implementation
+does not reliably process the batch when multiple threads
+execute concurrently.
+
+The reader counters also provide evidence of a resource-management
+problem that needs investigation in the source code.
+
+5. Limitations of the evidence
+LIMITATIONS OF THE STRESS TEST
+
+- The displayed output contains only the first ten run results
+  and the overall summary, not the individual output of all 200 runs.
+- The harness checks the grand total, held-case total and
+  held-run warning count.
+- It does not independently verify every individual production-line
+  total or the contents of every warning.
+- The worker-crash summary identifies affected runs but does not
+  identify the cause of every crash.
+- The reader counters measure calls recorded by the instrumentation;
+  they do not independently establish whether the underlying
+  operating-system file handles were successfully released.
+
+Further source inspection and testing are required to identify
+and verify the underlying defects.

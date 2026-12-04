@@ -1,7 +1,29 @@
-import java.io.*;
-import java.nio.file.*;
-import java.util.*;
-import java.util.concurrent.*;
+import java.io.BufferedReader;
+import java.io.FileReader;
+import java.io.IOException;
+
+import java.nio.file.DirectoryStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+import java.util.Set;
+import java.util.TreeMap;
+
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -16,10 +38,10 @@ public class BatchTally {
     static final int RECORDS_PER_FILE = 60;
     static final Path DATA = Paths.get("data");
 
-    // Shared tallies. These are final, so they are safe to share... right?
-    final Map<String, Long> totals = new ConcurrentHashMap<>();   // shippable cases per production line
-   AtomicLong heldCases = new AtomicLong(0);                                  // quality-hold cases, counted apart
-    final Set<String> warnings = ConcurrentHashMap.newKeySet();     // one note per held run, for the morning shift
+    // Shared tallies.
+    final Map<String, Long> totals = new ConcurrentHashMap<>(); // shippable cases per production line
+    AtomicLong heldCases = new AtomicLong(0);                   // quality-hold cases, counted apart
+    final Set<String> warnings = ConcurrentHashMap.newKeySet(); // one note per held run, for the morning shift
 
     // Counts every log reader opened and closed. The stress mode reports them.
     static final AtomicInteger READERS_OPENED = new AtomicInteger();
@@ -37,7 +59,7 @@ public class BatchTally {
 
     // Read one log file and add its records to the shared tallies.
     void processFile(Path f) throws IOException {
-        try (BufferedReader r = openLog(f)){
+        try (BufferedReader r = openLog(f)) {
             String line;
             while ((line = r.readLine()) != null) {
                 String[] p = line.split(",");
@@ -46,80 +68,149 @@ public class BatchTally {
                 String type = p[2];
                 long value = Long.parseLong(p[3]);
                 if (type.equals("STANDARD")) {
-                   totals.merge(key, value, Long::sum);
+                    totals.merge(key, value, Long::sum);
                 } else if (type.equals("QUALITY_HOLD")) {
-                   heldCases.addAndGet(value);
+                    heldCases.addAndGet(value);
                     addWarning("Held: " + value + " cases on " + key + ", run " + id);
+                } else {
+                    throw new IOException("Unsupported record type '" + type + "' in " + f);
                 }
             }
         }
     }
+
     void addWarning(String msg) {
-    warnings.add(msg);
-}
+        warnings.add(msg);
+    }
 
-long tally(int threads) throws Exception {
-    totals.clear();
-    heldCases.set(0);
-    warnings.clear();
+    long tally(int threads) throws Exception {
+        totals.clear();
+        heldCases.set(0);
+        warnings.clear();
 
-    ExecutorService pool = Executors.newFixedThreadPool(threads);
-
-    try {
+        ExecutorService pool = Executors.newFixedThreadPool(threads);
         List<Future<?>> futures = new ArrayList<>();
 
-        // Submit all file-processing tasks
-        for (Path f : listData()) {
-            Future<?> future = pool.submit(() -> {
-                processFile(f);
-                return null;
-            });
-            futures.add(future);
-}
-        // Stop accepting new tasks
-        pool.shutdown();
-
         try {
+            // Submit all file-processing tasks
+            for (Path f : listData()) {
+                Future<?> future = pool.submit(() -> {
+                    processFile(f);
+                    return null;
+                });
+                futures.add(future);
+            }
+
+            // Stop accepting new tasks
+            pool.shutdown();
+
             // Wait for all submitted tasks, with a time limit
             boolean finished = pool.awaitTermination(1, TimeUnit.MINUTES);
-
             if (!finished) {
-                throw new TimeoutException(
-                    "Batch processing exceeded the one-minute time limit."
-                );
+                throw new TimeoutException("Batch processing exceeded the one-minute time limit.");
             }
 
             // Check every task for worker failures
             for (Future<?> future : futures) {
                 future.get();
             }
-
-        } catch (InterruptedException e) {
+        } catch (Exception failure) {
             pool.shutdownNow();
-            Thread.currentThread().interrupt();
-            throw e;
 
-        } catch (ExecutionException | TimeoutException e) {
-            pool.shutdownNow();
-            throw e;
+            boolean terminationWaitCompleted = false;
+            boolean terminated = false;
+            try {
+                terminated = pool.awaitTermination(30, TimeUnit.SECONDS);
+                terminationWaitCompleted = true;
+            } catch (InterruptedException cleanupInterrupted) {
+                if (failure instanceof InterruptedException) {
+                    failure.addSuppressed(cleanupInterrupted);
+                } else {
+                    cleanupInterrupted.addSuppressed(failure);
+                    Thread.currentThread().interrupt();
+                    throw cleanupInterrupted;
+                }
+            }
+
+            if (terminationWaitCompleted && !terminated) {
+                TimeoutException cleanupFailure = new TimeoutException(
+                        "Executor did not terminate within 30 seconds after cancellation."
+                );
+                if (failure instanceof InterruptedException) {
+                    failure.addSuppressed(cleanupFailure);
+                } else {
+                    cleanupFailure.addSuppressed(failure);
+                    failure = cleanupFailure;
+                }
+            }
+
+            if (failure instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
+            throw failure;
+        } finally {
+            if (!pool.isTerminated()) {
+                pool.shutdownNow();
+            }
         }
 
-    } finally {
-        // Ensure the executor is not left running
-        if (!pool.isTerminated()) {
-            pool.shutdownNow();
+        // Calculate the grand total only after successful processing
+        long grand = 0;
+
+        for (long v : totals.values()) {
+            grand += v;
         }
+
+        return grand;
     }
 
-    // Calculate the grand total only after successful processing
-    long grand = 0;
+    private static ExpectedResults calculateExpectedResults(List<Path> files) throws IOException {
+        Map<String, Long> expectedTotals = new HashMap<>();
+        Set<String> expectedWarnings = new HashSet<>();
+        long expectedHeldCases = 0;
 
-    for (long v : totals.values()) {
-        grand += v;
+        for (Path f : files) {
+            try (BufferedReader reader = Files.newBufferedReader(f)) {
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    String[] parts = line.split(",");
+                    String key = parts[0];
+                    String id = parts[1];
+                    String type = parts[2];
+                    long value = Long.parseLong(parts[3]);
+
+                    if (type.equals("STANDARD")) {
+                        expectedTotals.merge(key, value, Long::sum);
+                    } else if (type.equals("QUALITY_HOLD")) {
+                        expectedHeldCases += value;
+                        expectedWarnings.add("Held: " + value + " cases on " + key + ", run " + id);
+                    } else {
+                        throw new IOException("Unsupported record type '" + type + "' in " + f);
+                    }
+                }
+            }
+        }
+
+        long expectedGrandTotal = 0;
+        for (long value : expectedTotals.values()) {
+            expectedGrandTotal += value;
+        }
+
+        return new ExpectedResults(
+                Map.copyOf(expectedTotals),
+                expectedHeldCases,
+                Set.copyOf(expectedWarnings),
+                expectedGrandTotal
+        );
     }
 
-    return grand;
-}
+    private record ExpectedResults(
+            Map<String, Long> lineTotals,
+            long heldCases,
+            Set<String> warningMessages,
+            long grandTotal
+    ) {
+    }
 
     void runOnce() throws Exception {
         long grand = tally(8);
@@ -132,7 +223,8 @@ long tally(int threads) throws Exception {
     static BufferedReader openLog(Path f) throws IOException {
         READERS_OPENED.incrementAndGet();
         return new BufferedReader(new FileReader(f.toFile())) {
-            @Override public void close() throws IOException {
+            @Override
+            public void close() throws IOException {
                 READERS_CLOSED.incrementAndGet();
                 super.close();
             }
@@ -186,27 +278,60 @@ long tally(int threads) throws Exception {
         String[] e = Files.readString(DATA.resolve("EXPECTED.txt")).trim().split(",");
         long expGrand = Long.parseLong(e[0]), expScalar = Long.parseLong(e[1]);
         int expWarnings = Integer.parseInt(e[2]);
-        AtomicInteger crashedWorkers = new AtomicInteger();
-        Thread.setDefaultUncaughtExceptionHandler((t, ex) -> crashedWorkers.incrementAndGet());
+        ExpectedResults detailedExpected = calculateExpectedResults(listData());
+
         READERS_OPENED.set(0);
         READERS_CLOSED.set(0);
-        int wrong = 0, crashedRuns = 0, shown = 0;
+
+        int wrong = 0, failedRuns = 0, shown = 0;
+
         for (int i = 0; i < runs; i++) {
-            int before = crashedWorkers.get();
             BatchTally job = new BatchTally();
-            long grand = job.tally(threads);
-            boolean crashed = crashedWorkers.get() > before;
-            boolean bad = grand != expGrand || job.heldCases.get() != expScalar || job.warnings.size() != expWarnings;
-            if (crashed) crashedRuns++;
-            if (bad) wrong++;
-            if ((crashed || bad) && shown++ < 10) {
-                System.out.println("run " + i + ": grand " + grand + " (expected " + expGrand + "), held cases "
-                        + job.heldCases.get() + " (expected " + expScalar + "), held-run notes " + job.warnings.size()
-                        + " (expected " + expWarnings + ")" + (crashed ? ", a worker thread crashed" : ""));
+
+            try {
+                long grand = job.tally(threads);
+
+                boolean lineTotalsMatch = job.totals.equals(detailedExpected.lineTotals());
+                boolean heldCasesMatch = job.heldCases.get() == detailedExpected.heldCases()
+                        && job.heldCases.get() == expScalar;
+                boolean warningsMatch = job.warnings.equals(detailedExpected.warningMessages())
+                        && job.warnings.size() == expWarnings;
+                boolean grandTotalMatches = grand == detailedExpected.grandTotal()
+                        && grand == expGrand;
+                boolean bad = !grandTotalMatches || !lineTotalsMatch
+                        || !heldCasesMatch || !warningsMatch;
+
+                if (bad) {
+                    wrong++;
+                }
+
+                if (bad && shown++ < 10) {
+                    System.out.println("run " + i + ": grand " + grand
+                            + " (expected " + expGrand + "), held cases "
+                            + job.heldCases.get() + " (expected " + expScalar
+                            + "), held-run notes " + job.warnings.size()
+                            + " (expected " + expWarnings + "), line totals match "
+                            + lineTotalsMatch + ", warning contents match " + warningsMatch);
+                }
+
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                throw ex;
+
+            } catch (Exception ex) {
+                failedRuns++;
+
+                if (shown++ < 10) {
+                    System.out.println("run " + i + ": FAILED - " + ex.getMessage());
+                }
             }
         }
-        System.out.println("--- " + runs + " runs on " + threads + " threads: " + wrong + " wrong, "
-                + crashedRuns + " with a crashed worker, " + (runs - wrong) + " correct");
-        System.out.println("--- log readers opened: " + READERS_OPENED.get() + ", closed: " + READERS_CLOSED.get());
+
+        System.out.println("--- " + runs + " runs on " + threads + " threads: "
+                + wrong + " wrong, " + failedRuns + " failed, "
+                + (runs - wrong - failedRuns) + " correct");
+
+        System.out.println("--- log readers opened: " + READERS_OPENED.get()
+                + ", closed: " + READERS_CLOSED.get());
     }
 }
