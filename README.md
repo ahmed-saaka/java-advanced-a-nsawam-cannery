@@ -14,21 +14,32 @@ what it reports.
 ## Running it
 
 Plain Java, no external dependencies. You need JDK 21. Sample data is already in `data/`.
+The application entry point is `com.amalitech.training.cannery.BatchTally`.
 
 ```bash
-javac -d target/classes src/main/java/BatchTally.java
+mvn test
 
 # run the job once and print the line totals
-java -cp target/classes BatchTally run
+java -cp target/classes com.amalitech.training.cannery.BatchTally run
 
 # reproduce the failures: runs the job many times and compares each result
 # with the known correct answer (default 200 runs on 16 threads)
-java -cp target/classes BatchTally stress
-java -cp target/classes BatchTally stress 500 8     # runs, then threads
+java -cp target/classes com.amalitech.training.cannery.BatchTally stress
+java -cp target/classes com.amalitech.training.cannery.BatchTally stress 500 8
 
 # regenerate the sample data (optional; rewrites data/ and the expected answer)
-java -cp target/classes BatchTally generate
+java -cp target/classes com.amalitech.training.cannery.BatchTally generate
 ```
+
+## Code structure
+
+- `model` contains production records, supported record types, and immutable tally results.
+- `io` parses and reads shift logs and generates sample data.
+- `tally` aggregates records and coordinates parallel execution.
+- `validation` independently calculates expected results and compares them with `EXPECTED.txt`.
+- `report` preserves the normal batch report format.
+- `stress` runs repeated tallies and reports incorrect or failed runs.
+- The root `BatchTally` class coordinates command-line execution.
 
 Run `stress` first, before changing anything. It is your evidence: note how many runs
 come out wrong, how many had a worker thread crash, and the count of log readers opened
