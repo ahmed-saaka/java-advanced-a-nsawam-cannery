@@ -73,6 +73,24 @@ Input validation is a meaningful improvement beyond fixing concurrency: malforme
 
 The current record types are `STANDARD` and `QUALITY_HOLD`. Adding a new enum value without handling it in both exhaustive calculation switches causes a compilation error. This protection applies only to those two calculation paths: it does not automatically require changes to `TallyResult`, `TallyValidator`, `TallyReporter`, the `EXPECTED.txt` format, the sample-data generator, or their tests. The parser's `RecordType.valueOf` would accept a newly added enum name, but that does not define how its quantity should be counted or reported. `REWORK` is not implemented because its business rules have not been defined. Once those rules exist, the result model, expected aggregate and file format, validation, report, data generation, and tests should be reviewed and updated explicitly.
 
+### Adding a new production record type safely
+
+First, obtain and document the cannery's rules for how the new type is counted and reported. Only then add its value to `RecordType`. `RecordType.valueOf()` recognizes a matching enum name in an input record, but it does not define that name's business meaning.
+
+`TallyAccumulator` and `ExpectedTallyCalculator` each contain an exhaustive switch expression with no `default` branch. Adding an enum value makes the compiler require explicit handling in both the concurrent calculation and the independent sequential expected calculation. Keep these calculations separate: the sequential calculation is an independent reference for checking the concurrent result. Reusing the same calculation implementation for both could allow the same defect to affect the result and its expected comparison.
+
+Use this review checklist when extending the record type:
+
+- [ ] **`ShiftRecordParser`:** confirm the accepted input format and that the new type is parsed with the existing validation and source-file error context.
+- [ ] **`TallyAccumulator` and `ExpectedTallyCalculator`:** implement the approved rule in both calculation paths and compare their results.
+- [ ] **`TallyResult`:** decide whether the type requires an additional result value, while preserving the distinction between shippable and held cases.
+- [ ] **`TallyValidator`:** update validation and the expected aggregate or `EXPECTED.txt` file format if the approved rule requires new values.
+- [ ] **`TallyReporter`:** review the output needed for the new value. Keep the existing report unchanged unless the business approves a reporting change.
+- [ ] **`SampleDataGenerator`:** update generated records and expected values only to reflect the approved rules.
+- [ ] **Unit, integration, and stress tests:** cover parsing, both calculations, validation, reporting, generated data, and repeated parallel results as applicable.
+
+Of these items, Java's compile-time protection covers the two exhaustive calculation switches only. The remaining checklist items require deliberate developer review and tests; they are not automatically enforced by the compiler. In particular, do not assign `REWORK` to either shippable or held totals until the cannery supplies its counting rules.
+
 ## Verification evidence
 
 The repository retains the captured before-and-after stress evidence:
