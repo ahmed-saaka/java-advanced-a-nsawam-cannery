@@ -3,23 +3,26 @@ package com.amalitech.training.cannery.io;
 import com.amalitech.training.cannery.model.ProductionRecord;
 import java.io.BufferedReader;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicInteger;
 
 public class ShiftLogReader {
 
-    private static final AtomicInteger READERS_OPENED = new AtomicInteger();
-    private static final AtomicInteger READERS_CLOSED = new AtomicInteger();
-
     private final ShiftRecordParser parser;
+    private final ReaderMetrics metrics;
 
     public ShiftLogReader(ShiftRecordParser parser) {
+        this(parser, new ReaderMetrics());
+    }
+
+    public ShiftLogReader(ShiftRecordParser parser, ReaderMetrics metrics) {
         this.parser = parser;
+        this.metrics = metrics;
     }
 
     public List<Path> listLogFiles(Path directory) throws IOException {
@@ -35,31 +38,20 @@ public class ShiftLogReader {
 
     public List<ProductionRecord> readRecords(Path file) throws IOException {
         List<ProductionRecord> records = new ArrayList<>();
-        BufferedReader reader = Files.newBufferedReader(file);
-        READERS_OPENED.incrementAndGet();
-
-        try (reader) {
+        boolean opened = false;
+        try (BufferedReader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
+            metrics.recordSuccessfulOpen();
+            opened = true;
             String line;
             while ((line = reader.readLine()) != null) {
                 records.add(parser.parse(line, file));
             }
         } finally {
-            READERS_CLOSED.incrementAndGet();
+            if (opened) {
+                metrics.recordCloseAttempt();
+            }
         }
 
         return records;
-    }
-
-    public static int readersOpened() {
-        return READERS_OPENED.get();
-    }
-
-    public static int readersClosed() {
-        return READERS_CLOSED.get();
-    }
-
-    public static void resetReaderCounts() {
-        READERS_OPENED.set(0);
-        READERS_CLOSED.set(0);
     }
 }

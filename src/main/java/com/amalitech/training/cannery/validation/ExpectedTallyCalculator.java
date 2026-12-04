@@ -1,6 +1,7 @@
 package com.amalitech.training.cannery.validation;
 
 import com.amalitech.training.cannery.io.ShiftLogReader;
+import com.amalitech.training.cannery.model.HeldRecordWarningFormatter;
 import com.amalitech.training.cannery.model.ProductionRecord;
 import com.amalitech.training.cannery.model.TallyResult;
 import java.io.IOException;
@@ -31,10 +32,7 @@ public class ExpectedTallyCalculator {
                         yield false;
                     }
                     case QUALITY_HOLD -> {
-                        warningMessages.add(
-                                "Held: " + record.cases() + " cases on "
-                                        + record.productionLine() + ", run " + record.runId()
-                        );
+                        warningMessages.add(HeldRecordWarningFormatter.format(record));
                         yield true;
                     }
                 };

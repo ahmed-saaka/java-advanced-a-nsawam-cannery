@@ -1,7 +1,7 @@
 package com.amalitech.training.cannery.tally;
 
+import com.amalitech.training.cannery.model.HeldRecordWarningFormatter;
 import com.amalitech.training.cannery.model.ProductionRecord;
-import com.amalitech.training.cannery.model.RecordType;
 import com.amalitech.training.cannery.model.TallyResult;
 import java.util.Map;
 import java.util.Set;
@@ -21,10 +21,7 @@ public class TallyAccumulator {
                 yield false;
             }
             case QUALITY_HOLD -> {
-                warningMessages.add(
-                        "Held: " + record.cases() + " cases on "
-                                + record.productionLine() + ", run " + record.runId()
-                );
+                warningMessages.add(HeldRecordWarningFormatter.format(record));
                 yield true;
             }
         };

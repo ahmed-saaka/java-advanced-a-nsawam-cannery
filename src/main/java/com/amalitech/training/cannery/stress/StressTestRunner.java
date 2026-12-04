@@ -1,27 +1,50 @@
 package com.amalitech.training.cannery.stress;
 
-import com.amalitech.training.cannery.io.ShiftLogReader;
+import com.amalitech.training.cannery.io.ReaderMetrics;
 import com.amalitech.training.cannery.model.TallyResult;
 import com.amalitech.training.cannery.tally.ParallelTallyProcessor;
 import com.amalitech.training.cannery.validation.ExpectedTallyCalculator;
 import com.amalitech.training.cannery.validation.TallyValidator;
+import java.io.PrintStream;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Objects;
 
 public class StressTestRunner {
+
+    private static final int MAX_WRONG_RUN_REPORTS = 10;
+    private static final int MAX_DETAILED_FAILURE_REPORTS = 3;
 
     private final ParallelTallyProcessor tallyProcessor;
     private final ExpectedTallyCalculator expectedCalculator;
     private final TallyValidator validator;
+    private final ReaderMetrics readerMetrics;
+    private final PrintStream output;
+    private final PrintStream error;
 
     public StressTestRunner(
             ParallelTallyProcessor tallyProcessor,
             ExpectedTallyCalculator expectedCalculator,
-            TallyValidator validator
+            TallyValidator validator,
+            ReaderMetrics readerMetrics
+    ) {
+        this(tallyProcessor, expectedCalculator, validator, readerMetrics, System.out, System.err);
+    }
+
+    public StressTestRunner(
+            ParallelTallyProcessor tallyProcessor,
+            ExpectedTallyCalculator expectedCalculator,
+            TallyValidator validator,
+            ReaderMetrics readerMetrics,
+            PrintStream output,
+            PrintStream error
     ) {
         this.tallyProcessor = tallyProcessor;
         this.expectedCalculator = expectedCalculator;
         this.validator = validator;
+        this.readerMetrics = readerMetrics;
+        this.output = Objects.requireNonNull(output);
+        this.error = Objects.requireNonNull(error);
     }
 
     public void run(Path dataDirectory, int runs, int threads) throws Exception {
@@ -36,10 +59,11 @@ public class StressTestRunner {
         TallyValidator.ExpectedAggregate expectedAggregate =
                 validator.readExpectedAggregate(dataDirectory.resolve("EXPECTED.txt"));
 
-        ShiftLogReader.resetReaderCounts();
+        ReaderMetrics.Snapshot metricsBeforeRuns = readerMetrics.snapshot();
         int wrong = 0;
         int failed = 0;
-        int shown = 0;
+        int wrongReports = 0;
+        int detailedFailures = 0;
 
         for (int i = 0; i < runs; i++) {
             try {
@@ -48,8 +72,9 @@ public class StressTestRunner {
                         validator.differences(actual, expectedFromLogs, expectedAggregate);
                 if (!differences.isEmpty()) {
                     wrong++;
-                    if (shown++ < 10) {
-                        System.out.println(
+                    if (wrongReports < MAX_WRONG_RUN_REPORTS) {
+                        wrongReports++;
+                        output.println(
                                 "run " + i + ": WRONG - "
                                         + String.join("; ", differences)
                         );
@@ -60,18 +85,25 @@ public class StressTestRunner {
                 throw ex;
             } catch (Exception ex) {
                 failed++;
-                if (shown++ < 10) {
-                    System.out.println(
-                            "run " + i + ": FAILED - "
-                                    + ex.getMessage()
-                    );
+                if (detailedFailures < MAX_DETAILED_FAILURE_REPORTS) {
+                    detailedFailures++;
+                    error.println("run " + i + ": FAILED");
+                    ex.printStackTrace(error);
                 }
             }
         }
 
-        System.out.println("--- " + runs + " runs on " + threads + " threads: "
+        if (failed > detailedFailures) {
+            error.println("--- " + (failed - detailedFailures) + " additional failure details omitted");
+        }
+
+        output.println("--- " + runs + " runs on " + threads + " threads: "
                 + wrong + " wrong, " + failed + " failed, " + (runs - wrong - failed) + " correct");
-        System.out.println("--- log readers opened: " + ShiftLogReader.readersOpened()
-                + ", closed: " + ShiftLogReader.readersClosed());
+        ReaderMetrics.Snapshot metricsAfterRuns = readerMetrics.snapshot();
+        output.println("--- log readers opened: "
+                + (metricsAfterRuns.successfullyOpenedReaders()
+                        - metricsBeforeRuns.successfullyOpenedReaders())
+                + ", close attempts: "
+                + (metricsAfterRuns.closeAttempts() - metricsBeforeRuns.closeAttempts()));
     }
 }

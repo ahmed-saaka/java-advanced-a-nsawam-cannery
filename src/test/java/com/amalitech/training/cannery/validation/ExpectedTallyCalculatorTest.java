@@ -5,7 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import com.amalitech.training.cannery.io.ShiftLogReader;
 import com.amalitech.training.cannery.io.ShiftRecordParser;
 import com.amalitech.training.cannery.model.TallyResult;
-import java.io.IOException;
+import com.amalitech.training.cannery.tally.ParallelTallyProcessor;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
@@ -19,7 +19,7 @@ class ExpectedTallyCalculatorTest {
     Path dataDirectory;
 
     @Test
-    void independentlyCalculatesLineTotalsHeldCasesAndWarnings() throws IOException {
+    void independentCalculationsMatchLineTotalsHeldCasesAndWarnings() throws Exception {
         Files.writeString(
                 dataDirectory.resolve("shift-1.log"),
                 "LINE_A,S-1,STANDARD,10\n"
@@ -33,8 +33,11 @@ class ExpectedTallyCalculatorTest {
         );
         ExpectedTallyCalculator calculator =
                 new ExpectedTallyCalculator(new ShiftLogReader(new ShiftRecordParser()));
+        ParallelTallyProcessor parallelCalculator =
+                new ParallelTallyProcessor(new ShiftLogReader(new ShiftRecordParser()));
 
         TallyResult result = calculator.calculate(dataDirectory);
+        TallyResult parallelResult = parallelCalculator.tally(dataDirectory, 2);
 
         assertEquals(Map.of("LINE_A", 13L, "LINE_B", 7L), result.lineTotals());
         assertEquals(10, result.heldCases());
@@ -45,5 +48,6 @@ class ExpectedTallyCalculatorTest {
                 ),
                 result.warningMessages()
         );
+        assertEquals(result, parallelResult);
     }
 }
