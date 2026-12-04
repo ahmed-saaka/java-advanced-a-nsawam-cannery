@@ -12,6 +12,12 @@ public class ShiftRecordParser {
         if (parts.length != 4) {
             throw new IOException("Invalid record in " + source + ": " + line);
         }
+        if (parts[0].isBlank()) {
+            throw new IOException("Production-line identifier must not be blank in " + source);
+        }
+        if (parts[1].isBlank()) {
+            throw new IOException("Run identifier must not be blank in " + source);
+        }
 
         RecordType type;
         try {
@@ -25,6 +31,9 @@ public class ShiftRecordParser {
             cases = Long.parseLong(parts[3]);
         } catch (NumberFormatException ex) {
             throw new IOException("Invalid case count in " + source + ": " + parts[3], ex);
+        }
+        if (cases < 0) {
+            throw new IOException("Case quantity must not be negative in " + source + ": " + parts[3]);
         }
 
         return new ProductionRecord(parts[0], parts[1], type, cases);

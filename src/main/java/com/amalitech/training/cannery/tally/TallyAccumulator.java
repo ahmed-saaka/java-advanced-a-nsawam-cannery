@@ -15,13 +15,21 @@ public class TallyAccumulator {
     private final Set<String> warningMessages = ConcurrentHashMap.newKeySet();
 
     public void add(ProductionRecord record) {
-        if (record.type() == RecordType.STANDARD) {
-            lineTotals.merge(record.productionLine(), record.cases(), Long::sum);
-        } else if (record.type() == RecordType.QUALITY_HOLD) {
+        boolean heldRecord = switch (record.type()) {
+            case STANDARD -> {
+                lineTotals.merge(record.productionLine(), record.cases(), Long::sum);
+                yield false;
+            }
+            case QUALITY_HOLD -> {
+                warningMessages.add(
+                        "Held: " + record.cases() + " cases on "
+                                + record.productionLine() + ", run " + record.runId()
+                );
+                yield true;
+            }
+        };
+        if (heldRecord) {
             heldCases.addAndGet(record.cases());
-            warningMessages.add(
-                    "Held: " + record.cases() + " cases on " + record.productionLine() + ", run " + record.runId()
-            );
         }
     }
 

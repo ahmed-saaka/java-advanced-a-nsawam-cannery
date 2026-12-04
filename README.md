@@ -1,53 +1,76 @@
 # Nsawam Cannery: Nightly Production Tally
 
-Starter repository for the **Java Advanced** applied lab. Read the lab brief
-alongside this repository; it explains the business, what you must deliver, and how
-your work is assessed.
+Nsawam Cannery processes shift-log files and reports shippable production by line, separately from cases on quality hold. `STANDARD` records contribute to a line's shippable total; `QUALITY_HOLD` records contribute to a held-case total and produce a warning.
 
-## What this is
+The preserved pre-fix diagnosis identifies unsafe shared updates and warning handling, unclosed readers, incomplete worker-failure handling, and unsupported record types being silently skipped. The corrected application retains parallel file processing while protecting shared totals, closing readers, and propagating processing failures. The diagnosis and captured results are retained in `DIAGNOSIS.md` and `evidence/`; the diagnosis describes the baseline, not the current implementation.
 
-This is the night job that reads the day's shift logs, one file per production line per shift, and totals the shippable cases each line produced, with quality-hold cases counted apart. It passes casual use, but under load it is unreliable: the totals are
-sometimes wrong, now and then it crashes, and it leaks resources the longer it runs.
-Your job is to work out why, fix it properly, and prove it is fixed, without changing
-what it reports.
+## Prerequisites and dependencies
 
-## Running it
+- JDK 21
+- Maven
 
-Plain Java, no external dependencies. You need JDK 21. Sample data is already in `data/`.
-The application entry point is `com.amalitech.training.cannery.BatchTally`.
+JUnit Jupiter 5.11.4 is declared as a test-scoped dependency, and Maven Surefire 3.5.2 runs the JUnit 5 tests. The application has no declared third-party runtime dependencies.
 
-```bash
+## Run the application
+
+Run these commands from the repository root in PowerShell:
+
+```powershell
+# Compile and run the automated JUnit tests
 mvn test
 
-# run the job once and print the line totals
-java -cp target/classes com.amalitech.training.cannery.BatchTally run
+# Run the normal batch report (8 worker threads)
+java -cp "target\classes" com.amalitech.training.cannery.BatchTally run
 
-# reproduce the failures: runs the job many times and compares each result
-# with the known correct answer (default 200 runs on 16 threads)
-java -cp target/classes com.amalitech.training.cannery.BatchTally stress
-java -cp target/classes com.amalitech.training.cannery.BatchTally stress 500 8
+# Run the stress harness (defaults: 200 runs, 16 threads)
+java -cp "target\classes" com.amalitech.training.cannery.BatchTally stress
 
-# regenerate the sample data (optional; rewrites data/ and the expected answer)
-java -cp target/classes com.amalitech.training.cannery.BatchTally generate
+# Choose the stress-run and worker-thread counts
+java -cp "target\classes" com.amalitech.training.cannery.BatchTally stress 500 16
+
+# Regenerate the sample logs and expected aggregate
+java -cp "target\classes" com.amalitech.training.cannery.BatchTally generate
 ```
 
-## Code structure
+With no command, `BatchTally` runs the normal batch report. The stress harness compares each parallel result with a sequential calculation from the input logs and the aggregate in `data\EXPECTED.txt`. The generator deletes existing `*.log` files in `data\`, writes a new set of sample logs, and overwrites `data\EXPECTED.txt`. Back up any data you need before running it.
 
-- `model` contains production records, supported record types, and immutable tally results.
-- `io` parses and reads shift logs and generates sample data.
-- `tally` aggregates records and coordinates parallel execution.
-- `validation` independently calculates expected results and compares them with `EXPECTED.txt`.
-- `report` preserves the normal batch report format.
-- `stress` runs repeated tallies and reports incorrect or failed runs.
-- The root `BatchTally` class coordinates command-line execution.
+## Packages and responsibilities
 
-Run `stress` first, before changing anything. It is your evidence: note how many runs
-come out wrong, how many had a worker thread crash, and the count of log readers opened
-and closed. Run it again after each fix.
+Production sources are under `src\main\java\com\amalitech\training\cannery\`:
 
-## What to hand in
+- `BatchTally` — application entry point; selects `run`, `stress`, or `generate` and wires the components.
+- `io` — parses records, reads shift-log files and tracks reader opens/closes; generates sample data.
+- `model` — defines production records, the supported `RecordType` values, and immutable `TallyResult` snapshots.
+- `tally` — accumulates results safely and processes log files concurrently.
+- `validation` — calculates expected totals sequentially from the logs and compares results with those totals and `EXPECTED.txt`.
+- `report` — prints the normal batch report.
+- `stress` — repeats the parallel tally and reports incorrect or failed runs.
 
-See the lab brief: DIAGNOSIS.md, committed before your first code change and using the
-stress results as evidence; a corrected version that is right under load, with before and
-after stress results; a short design rationale; and one improvement. You will talk
-through your work in a live review.
+## Concurrency and failure handling
+
+`TallyAccumulator` uses `ConcurrentHashMap.merge` for per-line totals, an `AtomicLong` for held cases, and a concurrent set for warning messages. This keeps file processing parallel while protecting updates shared by workers.
+
+`ParallelTallyProcessor` submits file work as futures, checks executor termination, and retrieves each future's result so worker failures reach the caller instead of producing a successful-looking partial report. On failure or timeout it requests cancellation and waits for executor cleanup; interruption is propagated with the interrupt status restored. `ShiftLogReader` uses try-with-resources for each log reader, including when parsing or reading fails.
+
+## Validation and record types
+
+`ExpectedTallyCalculator` independently builds a sequential result from the logs rather than reusing the concurrent accumulator. `TallyValidator` compares per-line totals, grand total, held cases, and warning messages with that result, and checks the grand total, held total, and warning count in `data\EXPECTED.txt`.
+
+The parser rejects records without exactly four fields, blank or whitespace-only production-line and run identifiers, unsupported record names, non-numeric case counts, and negative case quantities. Zero cases are accepted. The CLI rejects unknown commands, and stress runs require positive run and thread counts.
+
+The current record types are `STANDARD` and `QUALITY_HOLD`. Exhaustive switch expressions in both the concurrent accumulator and sequential expected calculator require explicit handling for every enum value; adding a new value without updating those processing paths causes compilation to fail. `REWORK` is not implemented. Its business rules must be defined before it is added.
+
+## Verification evidence
+
+The repository retains the captured before-and-after stress evidence:
+
+| Evidence | Runs / threads | Incorrect | Failed runs | Correct | Readers opened / closed |
+|---|---:|---:|---:|---:|---:|
+| Before fix (`evidence\before-stress.txt`) | 200 / 16 | 200 | 41 worker-crash runs | 0 | 30,000 / 0 |
+| After fix (`evidence\after-stress.txt`) | 200 / 16 | 0 | 0 | 200 | 30,000 / 30,000 |
+
+The reader counts are application instrumentation, not an independent operating-system file-handle audit. The current JUnit suite contains 27 tests across `ShiftRecordParserTest`, `TallyAccumulatorTest`, `ExpectedTallyCalculatorTest`, and `TallyValidatorTest`; the latest recorded `mvn test` run executed all 27 with 0 failures, 0 errors, and 0 skipped. The tests cover parsing and validation, sequential calculation, concurrent accumulator updates, and immutable tally snapshots.
+
+## Live review
+
+Be prepared to explain why map updates use `merge`, why held cases use an atomic counter, and how warning deduplication works; how futures and executor cleanup prevent partial success; how the sequential calculation checks the parallel result; and how exhaustive switches make omissions visible when adding a record type. Also explain why `REWORK` must wait for defined business rules.

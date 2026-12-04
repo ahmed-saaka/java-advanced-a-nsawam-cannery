@@ -193,3 +193,39 @@ No correction is described here as completed. The before-fix results remain the 
 The baseline test proves that the original batch job is unreliable under the tested 16-thread workload: all 200 iterations were incorrect, 41 had a worker crash, and the reader instrumentation recorded 30,000 opens with no closes. The representative stack trace confirms a `ConcurrentModificationException` in `addWarning()`, but does not establish the cause of every worker crash. Source inspection identifies the underlying risks: unsafe shared updates to the production map and held counter, unsafe warning-list access, and missing reader closure. It also identifies executor-handling and unsupported-record risks that require correction.
 
 The next step is to commit this diagnosis before changing `BatchTally.java`. After that, the implementation can be corrected and tested against the same expected values, with before-and-after evidence kept separate.
+
+## Post-implementation results and verification
+
+This section records the completed implementation and later verification. It does not change the diagnosis or claim that the corrections below were already implemented when the historical sections were written.
+
+### Completed implementation
+
+- `TallyAccumulator` uses `ConcurrentHashMap.merge()` for per-line totals, `AtomicLong` for held-case accumulation, and a concurrent set for warning messages.
+- `ParallelTallyProcessor` submits file work through futures and retrieves worker results so failures are propagated instead of returning a partial tally. It checks executor termination, handles timeout and failure cleanup with shutdown and termination waits, and restores the interrupt status when interrupted.
+- `ShiftLogReader` uses try-with-resources for log readers. Its opened/closed counters are application instrumentation; matching counts do not independently prove operating-system file handles were released.
+- `TallyResult` makes defensive copies of its line-total map and warning-message set, so snapshots are immutable.
+- `ExpectedTallyCalculator` independently reads the logs and calculates expected totals sequentially; it does not reuse the concurrent accumulator's result. `TallyValidator` compares per-line totals, grand total, held cases, and warning messages with this input-derived result, then checks the aggregate values in `EXPECTED.txt`.
+- Record-type decisions in both the concurrent accumulator and sequential expected calculator use exhaustive switch expressions. Adding a new enum value without explicitly handling it in both switch expressions causes a compilation error, making the missing handling visible before the application can run. `REWORK` has not been added or implemented; its counting and reporting rules must be defined first.
+- Input validation rejects records with the wrong number of fields, blank or whitespace-only production-line or run identifiers, unsupported record types, non-numeric case counts, and negative case quantities. Zero case quantities remain valid. Expected aggregates must contain exactly three non-empty, non-negative numeric values. Unknown CLI commands and non-positive stress run or thread counts are also rejected.
+
+### Verification evidence
+
+The recorded post-fix results in `evidence/after-stress.txt` are:
+
+| Stress runs | Threads | Correct | Incorrect | Failed | Readers opened | Readers recorded as closed |
+|---:|---:|---:|---:|---:|---:|---:|
+| 200 | 16 | 200 | 0 | 0 | 30,000 | 30,000 |
+
+These counters report the application's recorded reader-open and reader-close calls. They are not an independent operating-system file-handle audit.
+
+The current JUnit suite contains 27 tests across `ShiftRecordParserTest`, `TallyAccumulatorTest`, `ExpectedTallyCalculatorTest`, and `TallyValidatorTest`. The latest recorded `mvn test` run passed all 27 tests: 0 failures, 0 errors, and 0 skipped. The tests cover parser validation, sequential expected-result calculation, tally validation, concurrent accumulator updates, and immutable snapshots.
+
+### Business impact and future record types
+
+An undercounted held-case total could make quality-held stock appear available for shipment. Accurate separation of shippable production and held stock therefore matters to inventory and shipment decisions.
+
+`REWORK` remains a future record type, not a supported feature. Its business rules must be agreed before it is added. The exhaustive switches ensure a new enum value cannot pass compilation without explicit handling in both the concurrent accumulation and sequential expected-calculation paths.
+
+### Historical chronology
+
+Git history confirms that the diagnosis commit (`e1afdef`) preceded the first implementation change (`3b917eb`). The original conclusion above remains a statement of the next steps planned at the time of diagnosis; this section records what was implemented and verified afterward.
