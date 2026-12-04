@@ -38,7 +38,9 @@ public class SampleDataGenerator {
                     contents.append(lineId).append(',').append(runId)
                             .append(",QUALITY_HOLD,").append(cases).append('\n');
                     expectedHeld += cases;
-                    expectedWarnings.add("Held: " + cases + " cases on " + lineId + ", run " + runId);
+                    expectedWarnings.add(
+                            "Held: " + cases + " cases on " + lineId + ", run " + runId
+                    );
                 } else {
                     contents.append(lineId).append(',').append(runId)
                             .append(",STANDARD,").append(cases).append('\n');
@@ -56,7 +58,10 @@ public class SampleDataGenerator {
                 dataDirectory.resolve("EXPECTED.txt"),
                 expectedGrand + "," + expectedHeld + "," + expectedWarnings.size() + "\n"
         );
-        System.out.println("Generated " + FILES + " files. Expected: grand total " + expectedGrand
-                + ", held cases " + expectedHeld + ", " + expectedWarnings.size() + " held-run notes.");
+        System.out.println(
+                "Generated " + FILES + " files. Expected: grand total " + expectedGrand
+                        + ", held cases " + expectedHeld + ", " + expectedWarnings.size()
+                        + " held-run notes."
+        );
     }
 }

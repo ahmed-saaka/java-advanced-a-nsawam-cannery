@@ -2,7 +2,6 @@ package com.amalitech.training.cannery.validation;
 
 import com.amalitech.training.cannery.io.ShiftLogReader;
 import com.amalitech.training.cannery.model.ProductionRecord;
-import com.amalitech.training.cannery.model.RecordType;
 import com.amalitech.training.cannery.model.TallyResult;
 import java.io.IOException;
 import java.nio.file.Path;

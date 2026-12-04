@@ -25,7 +25,11 @@ public class TallyValidator {
         return new ExpectedAggregate(grandTotal, heldCases, (int) warningCount);
     }
 
-    private static long parseNonNegativeValue(String value, String name, Path expectedFile) throws IOException {
+    private static long parseNonNegativeValue(
+            String value,
+            String name,
+            Path expectedFile
+    ) throws IOException {
         String trimmed = value.trim();
         if (trimmed.isEmpty()) {
             throw new IOException("Expected a non-empty numeric " + name + " in " + expectedFile);

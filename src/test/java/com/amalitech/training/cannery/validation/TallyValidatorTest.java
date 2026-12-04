@@ -106,7 +106,9 @@ class TallyValidatorTest {
 
         var differences = validator.differences(actual, expectedFromLogs, aggregate);
 
-        assertTrue(differences.contains("per-line production totals differ from input-derived totals"));
+        assertTrue(
+                differences.contains("per-line production totals differ from input-derived totals")
+        );
         assertFalse(differences.contains("grand shippable total differs from expected"));
     }
 

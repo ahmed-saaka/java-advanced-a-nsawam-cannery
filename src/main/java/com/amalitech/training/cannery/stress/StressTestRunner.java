@@ -44,11 +44,15 @@ public class StressTestRunner {
         for (int i = 0; i < runs; i++) {
             try {
                 TallyResult actual = tallyProcessor.tally(dataDirectory, threads);
-                List<String> differences = validator.differences(actual, expectedFromLogs, expectedAggregate);
+                List<String> differences =
+                        validator.differences(actual, expectedFromLogs, expectedAggregate);
                 if (!differences.isEmpty()) {
                     wrong++;
                     if (shown++ < 10) {
-                        System.out.println("run " + i + ": WRONG - " + String.join("; ", differences));
+                        System.out.println(
+                                "run " + i + ": WRONG - "
+                                        + String.join("; ", differences)
+                        );
                     }
                 }
             } catch (InterruptedException ex) {
@@ -57,7 +61,10 @@ public class StressTestRunner {
             } catch (Exception ex) {
                 failed++;
                 if (shown++ < 10) {
-                    System.out.println("run " + i + ": FAILED - " + ex.getMessage());
+                    System.out.println(
+                            "run " + i + ": FAILED - "
+                                    + ex.getMessage()
+                    );
                 }
             }
         }

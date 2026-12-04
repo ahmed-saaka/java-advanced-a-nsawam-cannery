@@ -33,7 +33,9 @@ public class ShiftRecordParser {
             throw new IOException("Invalid case count in " + source + ": " + parts[3], ex);
         }
         if (cases < 0) {
-            throw new IOException("Case quantity must not be negative in " + source + ": " + parts[3]);
+            throw new IOException(
+                    "Case quantity must not be negative in " + source + ": " + parts[3]
+            );
         }
 
         return new ProductionRecord(parts[0], parts[1], type, cases);
