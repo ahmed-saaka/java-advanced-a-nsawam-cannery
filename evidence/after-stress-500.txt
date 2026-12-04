@@ -1,0 +1,2 @@
+--- 500 runs on 16 threads: 0 wrong, 0 failed, 500 correct
+--- log readers opened: 75000, closed: 75000
