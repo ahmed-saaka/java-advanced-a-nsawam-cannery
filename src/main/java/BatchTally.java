@@ -36,7 +36,7 @@ public class BatchTally {
     }
 
     // Read one log file and add its records to the shared tallies.
-    void processFile(Path f) {
+    void processFile(Path f) throws IOException {
         try (BufferedReader r = openLog(f)){
             String line;
             while ((line = r.readLine()) != null) {
@@ -52,25 +52,74 @@ public class BatchTally {
                     addWarning("Held: " + value + " cases on " + key + ", run " + id);
                 }
             }
-        } catch (IOException e) {
-            System.out.println("could not read " + f + ": " + e.getMessage());
         }
     }
-
     void addWarning(String msg) {
     warnings.add(msg);
 }
 
-    long tally(int threads) throws Exception {
-        totals.clear(); heldCases.set(0); warnings.clear();
-        ExecutorService pool = Executors.newFixedThreadPool(threads);
-        for (Path f : listData()) pool.execute(() -> processFile(f));
+long tally(int threads) throws Exception {
+    totals.clear();
+    heldCases.set(0);
+    warnings.clear();
+
+    ExecutorService pool = Executors.newFixedThreadPool(threads);
+
+    try {
+        List<Future<?>> futures = new ArrayList<>();
+
+        // Submit all file-processing tasks
+        for (Path f : listData()) {
+            Future<?> future = pool.submit(() -> {
+                processFile(f);
+                return null;
+            });
+            futures.add(future);
+}
+        // Stop accepting new tasks
         pool.shutdown();
-        pool.awaitTermination(1, TimeUnit.MINUTES);
-        long grand = 0;
-        for (long v : totals.values()) grand += v;
-        return grand;
+
+        try {
+            // Wait for all submitted tasks, with a time limit
+            boolean finished = pool.awaitTermination(1, TimeUnit.MINUTES);
+
+            if (!finished) {
+                throw new TimeoutException(
+                    "Batch processing exceeded the one-minute time limit."
+                );
+            }
+
+            // Check every task for worker failures
+            for (Future<?> future : futures) {
+                future.get();
+            }
+
+        } catch (InterruptedException e) {
+            pool.shutdownNow();
+            Thread.currentThread().interrupt();
+            throw e;
+
+        } catch (ExecutionException | TimeoutException e) {
+            pool.shutdownNow();
+            throw e;
+        }
+
+    } finally {
+        // Ensure the executor is not left running
+        if (!pool.isTerminated()) {
+            pool.shutdownNow();
+        }
     }
+
+    // Calculate the grand total only after successful processing
+    long grand = 0;
+
+    for (long v : totals.values()) {
+        grand += v;
+    }
+
+    return grand;
+}
 
     void runOnce() throws Exception {
         long grand = tally(8);
