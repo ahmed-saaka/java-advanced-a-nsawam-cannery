@@ -8,7 +8,7 @@ The original starter Java source is unavailable in Git. The diagnosis commit con
 
 ## Prerequisites and dependencies
 
-- JDK 25 (LTS)
+- JDK 25/21 (LTS)
 - Maven
 
 JUnit Jupiter 5.11.4 is declared as a test-scoped dependency, and Maven Surefire 3.5.2 runs the JUnit 5 tests. The application has no declared third-party runtime dependencies.
