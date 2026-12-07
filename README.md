@@ -8,7 +8,7 @@ The original starter Java source is unavailable in Git. The diagnosis commit con
 
 ## Prerequisites and dependencies
 
-- JDK 21
+- JDK 25 (LTS)
 - Maven
 
 JUnit Jupiter 5.11.4 is declared as a test-scoped dependency, and Maven Surefire 3.5.2 runs the JUnit 5 tests. The application has no declared third-party runtime dependencies.
@@ -179,7 +179,3 @@ These are new Phase 5 results; the separately listed evidence files and earlier 
 In the repository workspace, a previous `mvn clean test` failed during the Maven clean phase, before compilation or tests, with `Failed to delete ...\target\classes\com\amalitech\training\cannery\io`. The prior inspection reported an inherited Windows ACL entry, `Everyone:(I)(CI)(DENY)(DC)`, on repository and target directories; the `DC` permission concerns deleting child items and is the leading explanation, not a confirmed sole cause. The directories were reported as Microsoft reparse points under the OneDrive-backed workspace. Permissions and project configuration were not changed.
 
 The Phase 5 source and tests passed `mvn clean test` in a temporary copy outside OneDrive: 46 tests, 0 failures, 0 errors, and 0 skipped. The exact unique copy was created under the user's local temporary directory and removed after the run. This confirms a clean build in that copy, not that the OneDrive ACL issue has been fixed. OneDrive and Microsoft Defender processes being present does not establish that either held a file; prior investigation could not confirm or rule out a specific process lock. Do not weaken ACLs or security settings to work around the clean failure.
-
-## Live review
-
-Be prepared to explain why map updates use `merge`, why held cases use an atomic counter, and how warning deduplication works; how futures and executor cleanup prevent partial success; how the sequential calculation checks the parallel result; and how exhaustive switches make omissions visible when adding a record type. Also explain why `REWORK` must wait for defined business rules.
